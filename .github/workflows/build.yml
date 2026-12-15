@@ -34,6 +34,7 @@ jobs:
 
   packages:
     needs: upstream
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -47,6 +48,7 @@ jobs:
     steps:
       - name: Prepare Ubuntu build environment
         run: |
+          printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "30";' > /etc/apt/apt.conf.d/80gitfs
           apt-get update
           apt-get install -y --no-install-recommends build-essential debhelper devscripts \
             fakeroot git ca-certificates pkg-config libssl-dev zlib1g-dev xz-utils
@@ -57,12 +59,13 @@ jobs:
         with:
           name: upstream
           path: build
-      - name: Build source, run tests offline and verify the binary package
-        shell: bash
+      - name: Install versioned Rust toolchain
         run: |
           rust=$(awk '/^RUST_VERSION/ {print $3}' VERSIONS)
           apt-get install -y --no-install-recommends "cargo-$rust" "rustc-$rust"
-          make build
+      - name: Build source, run tests offline and verify the binary package
+        timeout-minutes: 12
+        run: make build
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: deb-${{ matrix.series }}-${{ matrix.runner }}
