@@ -15,6 +15,7 @@ env:
 
 jobs:
   upstream:
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'checksums:')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -84,6 +85,8 @@ jobs:
 
   release:
     needs: packages
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
     if: >-
       github.repository == 'vtemian/gitfs-builder' && github.ref == 'refs/heads/master' &&
       (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'release:'))
@@ -96,6 +99,7 @@ jobs:
           pattern: deb-*
           merge-multiple: true
       - name: Publish Ubuntu binaries and SHA-256 checksums
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -106,13 +110,55 @@ jobs:
             for arch in amd64 arm64; do
               file="gitfs_${version}-1~ppa${REVISION}~ubuntu${series}_${arch}.deb"
               test "$(dpkg-deb -f "$file" Architecture)" = "$arch"
+              # GitHub replaces tildes in asset names. Hash the download names.
+              mv -- "$file" "${file//\~/.}"
             done
           done
+          set -- gitfs_*.deb
           sha256sum "$@" > SHA256SUMS
           sha256sum -c SHA256SUMS
+          echo "tag=v$version-ppa$REVISION" >> "$GITHUB_OUTPUT"
           gh release create "v$version-ppa$REVISION" "$@" SHA256SUMS --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "GitFS $version for Ubuntu (build $REVISION)" \
             --notes "Ubuntu 22.04, 24.04 and 26.04 packages for amd64 and arm64."
+
+  verify-downloads:
+    needs: release
+    if: >-
+      !cancelled() && github.repository == 'vtemian/gitfs-builder' && github.ref == 'refs/heads/master' &&
+      (needs.release.result == 'success' ||
+      (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'checksums: ')))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Verify published binaries and fix only filename normalization
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          if [[ "$MESSAGE" == "checksums: "* ]]; then
+            tag=$(head -n 1 <<< "${MESSAGE#checksums: }")
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-ppa[0-9]+\.[0-9]+$ ]]
+          else
+            tag=$RELEASE_TAG
+            test -n "$tag"
+          fi
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.deb' --pattern SHA256SUMS
+          set -- gitfs_*.deb
+          test "$#" -eq 6
+          sha256sum "$@" > downloaded
+          tr '~' '.' < SHA256SUMS > normalized
+          cmp downloaded normalized
+          if ! cmp -s downloaded SHA256SUMS; then
+            mv downloaded SHA256SUMS
+            gh release upload "$tag" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --clobber
+          fi
+          sha256sum --strict -c SHA256SUMS
 
   ppa:
     needs: [packages, release]
