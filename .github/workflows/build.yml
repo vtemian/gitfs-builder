@@ -17,7 +17,7 @@ jobs:
   upstream:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Fetch pinned GitFS and vendor the complete lockfile
@@ -25,7 +25,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y "cargo-$(awk '/^RUST_VERSION/ {print $3}' VERSIONS)"
           make orig
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: upstream
           path: build/*.orig.tar.xz*
@@ -50,10 +50,10 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends build-essential debhelper devscripts \
             fakeroot git ca-certificates pkg-config libssl-dev zlib1g-dev xz-utils
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: upstream
           path: build
@@ -63,12 +63,12 @@ jobs:
           rust=$(awk '/^RUST_VERSION/ {print $3}' VERSIONS)
           apt-get install -y --no-install-recommends "cargo-$rust" "rustc-$rust"
           make build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: deb-${{ matrix.series }}-${{ matrix.runner }}
           path: build/${{ matrix.series }}/gitfs_*.deb
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: runner.arch == 'X64'
         with:
           name: source-${{ matrix.series }}
@@ -88,7 +88,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: deb-*
           merge-multiple: true
@@ -112,38 +112,49 @@ jobs:
             --notes "Ubuntu 22.04, 24.04 and 26.04 packages for amd64 and arm64."
 
   ppa:
-    needs: release
+    needs: [packages, release]
+    if: >-
+      !cancelled() && needs.packages.result == 'success' &&
+      (github.event_name == 'pull_request' || needs.release.result == 'success')
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: upstream
           path: build
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: source-*
           path: build
       - name: Install signing and upload tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y devscripts dput gnupg
+          sudo apt-get install -y devscripts dput-ng gnupg
       - name: Sign and verify all three source uploads
         env:
-          PGP_KEY: ${{ secrets.PGP_KEY }}
-          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          PUBLISH: ${{ needs.release.result == 'success' }}
+          PGP_KEY: ${{ needs.release.result == 'success' && secrets.PGP_KEY || '' }}
+          GPG_PASSPHRASE: ${{ needs.release.result == 'success' && secrets.GPG_PASSPHRASE || '' }}
         run: |
           set -euo pipefail
-          if [[ -z "$PGP_KEY" ]]; then
+          if [[ "$PUBLISH" == true && -z "$PGP_KEY" ]]; then
             echo "::error::PGP_KEY is missing. Ubuntu binaries are on GitHub, PPA upload stopped."
             exit 1
           fi
           GNUPGHOME=$(mktemp -d)
           export GNUPGHOME
           trap 'gpgconf --kill gpg-agent || true; rm -rf "$GNUPGHOME"' EXIT
-          printf '%s\n' "$PGP_KEY" | gpg --batch --import
+          if [[ "$PUBLISH" == true ]]; then
+            printf '%s\n' "$PGP_KEY" | gpg --batch --import
+          else
+            export GPG_PASSPHRASE=disposable-ci-test
+            gpg --batch --pinentry-mode loopback --passphrase-fd 3 \
+              --quick-generate-key 'GitFS CI <ci@example.invalid>' ed25519 sign 1d 3<<<"$GPG_PASSPHRASE"
+            gpgconf --kill gpg-agent
+          fi
           unset PGP_KEY
           key=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr" && !key {key=$10} END {print key}')
           test -n "$key"
@@ -157,8 +168,12 @@ jobs:
               gpg --batch --verify "$file"
             done
           done
-      - name: Upload signed sources to Launchpad
-        run: |
+          unset GPG_PASSPHRASE
           for series in jammy noble resolute; do
-            (cd "build/source-$series" && dput ppa:vladtemian/gitfs ./*_source.changes)
+            (cd "build/source-$series" && dput --simulate ppa:vladtemian/gitfs ./*_source.changes)
           done
+          if [[ "$PUBLISH" == true ]]; then
+            for series in jammy noble resolute; do
+              (cd "build/source-$series" && dput ppa:vladtemian/gitfs ./*_source.changes)
+            done
+          fi
