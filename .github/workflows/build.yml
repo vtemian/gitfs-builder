@@ -11,7 +11,8 @@ permissions:
   contents: read
 
 env:
-  REVISION: ${{ github.run_number }}.${{ github.run_attempt }}
+  # Retrying one matrix job must keep the same package version as its siblings.
+  REVISION: ${{ github.run_number }}
 
 jobs:
   upstream:
@@ -35,7 +36,7 @@ jobs:
 
   packages:
     needs: upstream
-    timeout-minutes: 25
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -142,7 +143,7 @@ jobs:
           export LC_ALL=C
           if [[ "$MESSAGE" == "checksums: "* ]]; then
             tag=$(head -n 1 <<< "${MESSAGE#checksums: }")
-            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-ppa[0-9]+\.[0-9]+$ ]]
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-ppa[0-9]+(\.[0-9]+)?$ ]]
           else
             tag=$RELEASE_TAG
             test -n "$tag"
