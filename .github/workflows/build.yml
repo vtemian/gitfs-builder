@@ -2,100 +2,181 @@ name: Build Packages
 
 on:
   push:
-    branches: [ master ]
-    tags: [ 'v*' ]
+    branches: [master]
   pull_request:
-    branches: [ master ]
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  REVISION: ${{ github.run_number }}.${{ github.run_attempt }}
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        series: [bionic, focal, jammy]
-    
+  upstream:
+    runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v4
-    
-    - name: Set up Python 3.11
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.11'
-    
-    - name: Set up build environment
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y devscripts build-essential lintian dput-ng python3-dev dh-python \
-          debhelper cmake pkg-config libz-dev libmbedtls-dev libssh2-1-dev \
-          libhttp-parser-dev libkrb5-dev python-is-python3
-    
-    - name: Import PGP key
-      env:
-        PGP_KEY: ${{ secrets.PGP_KEY }}
-        GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
-      run: |
-        if [ -z "${PGP_KEY:-}" ]; then
-          echo "No PGP_KEY provided; skipping GPG import."
-          exit 0
-        fi
-        # Create GPG directories and configure for non-interactive mode
-        mkdir -p ~/.gnupg
-        chmod 700 ~/.gnupg
-        
-        # Configure GPG and gpg-agent for CI
-        cat > ~/.gnupg/gpg.conf << EOF
-        use-agent
-        pinentry-mode loopback
-        allow-freeform-uid
-        EOF
-        
-        cat > ~/.gnupg/gpg-agent.conf << EOF
-        allow-loopback-pinentry
-        EOF
-        
-        # Restart gpg-agent with new config
-        gpgconf --kill gpg-agent
-        gpgconf --launch gpg-agent
-        
-        # Import the key with batch mode
-        echo "$PGP_KEY" | gpg --batch --import
-        
-        # Trust the key (extract fingerprint, not key ID)
-        FINGERPRINT=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ { print $10; exit }')
-        echo "$FINGERPRINT:6:" | gpg --import-ownertrust
-        # Expose key id for later signing
-        echo "GPG_KEY_ID=$FINGERPRINT" >> "$GITHUB_ENV"
-    
-    - name: Build packages
-      env:
-        DEBEMAIL: "vladtemian@gmail.com"
-        DEBFULLNAME: "Vlad Temian"
-        SERIES: ${{ matrix.series }}
-        GITHUB_ACTIONS: true
-        GITHUB_REF: ${{ github.ref }}
-        GITHUB_REF_TYPE: ${{ github.ref_type }}
-        GITHUB_RUN_NUMBER: ${{ github.run_number }}
-        GITHUB_REF_NAME: ${{ github.ref_name }}
-        GNUPGHOME: /home/runner/.gnupg
-        GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
-        GPG_KEY_ID: ${{ env.GPG_KEY_ID }}
-      run: |
-        make clean
-        make build
-    
-    - name: Upload build artifacts
-      uses: actions/upload-artifact@v4
-      with:
-        name: packages-${{ matrix.series }}
-        path: build/
-    
-    - name: Deploy to PPA (master branch)
-      if: github.ref == 'refs/heads/master' && github.event_name == 'push'
-      env:
-        PGP_KEY: ${{ secrets.PGP_KEY }}
-      run: |
-        if [ -z "${PGP_KEY:-}" ]; then
-          echo "No PGP_KEY provided; skipping PPA upload."
-          exit 0
-        fi
-        cd build && dput ppa:vladtemian/gitfs *.changes
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Fetch pinned GitFS and vendor the complete lockfile
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y "cargo-$(awk '/^RUST_VERSION/ {print $3}' VERSIONS)"
+          make orig
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: upstream
+          path: build/*.orig.tar.xz*
+          if-no-files-found: error
+          compression-level: 0
+
+  packages:
+    needs: upstream
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        series: [jammy, noble, resolute]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    container: ubuntu:${{ matrix.series }}
+    env:
+      SERIES: ${{ matrix.series }}
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Prepare Ubuntu build environment
+        run: |
+          printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "30";' > /etc/apt/apt.conf.d/80gitfs
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential debhelper devscripts \
+            fakeroot git ca-certificates pkg-config libssl-dev zlib1g-dev xz-utils
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: upstream
+          path: build
+      - name: Install versioned Rust toolchain
+        run: |
+          rust=$(awk '/^RUST_VERSION/ {print $3}' VERSIONS)
+          apt-get install -y --no-install-recommends "cargo-$rust" "rustc-$rust"
+      - name: Build source, run tests offline and verify the binary package
+        timeout-minutes: 12
+        run: make build
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: deb-${{ matrix.series }}-${{ matrix.runner }}
+          path: build/${{ matrix.series }}/gitfs_*.deb
+          if-no-files-found: error
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: runner.arch == 'X64'
+        with:
+          name: source-${{ matrix.series }}
+          path: |
+            build/${{ matrix.series }}/*.dsc
+            build/${{ matrix.series }}/*.debian.tar.*
+            build/${{ matrix.series }}/*_source.changes
+            build/${{ matrix.series }}/*_source.buildinfo
+          if-no-files-found: error
+
+  release:
+    needs: packages
+    if: >-
+      github.repository == 'vtemian/gitfs-builder' && github.ref == 'refs/heads/master' &&
+      (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'release:'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: deb-*
+          merge-multiple: true
+      - name: Publish Ubuntu binaries and SHA-256 checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -- gitfs_*.deb
+          test "$#" -eq 6
+          version=$(dpkg-deb -f "$1" Version | cut -d- -f1)
+          for series in 22.04 24.04 26.04; do
+            for arch in amd64 arm64; do
+              file="gitfs_${version}-1~ppa${REVISION}~ubuntu${series}_${arch}.deb"
+              test "$(dpkg-deb -f "$file" Architecture)" = "$arch"
+            done
+          done
+          sha256sum "$@" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          gh release create "v$version-ppa$REVISION" "$@" SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "GitFS $version for Ubuntu (build $REVISION)" \
+            --notes "Ubuntu 22.04, 24.04 and 26.04 packages for amd64 and arm64."
+
+  ppa:
+    needs: [packages, release]
+    if: >-
+      !cancelled() && needs.packages.result == 'success' &&
+      (github.event_name == 'pull_request' || needs.release.result == 'success')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: upstream
+          path: build
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: source-*
+          path: build
+      - name: Install signing and upload tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y devscripts dput-ng gnupg
+      - name: Sign and verify all three source uploads
+        env:
+          PUBLISH: ${{ needs.release.result == 'success' }}
+          PGP_KEY: ${{ needs.release.result == 'success' && secrets.PGP_KEY || '' }}
+          GPG_PASSPHRASE: ${{ needs.release.result == 'success' && secrets.GPG_PASSPHRASE || '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$PUBLISH" == true && -z "$PGP_KEY" ]]; then
+            echo "::error::PGP_KEY is missing. Ubuntu binaries are on GitHub, PPA upload stopped."
+            exit 1
+          fi
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          trap 'gpgconf --kill gpg-agent || true; rm -rf "$GNUPGHOME"' EXIT
+          if [[ "$PUBLISH" == true ]]; then
+            printf '%s\n' "$PGP_KEY" | gpg --batch --import
+          else
+            export GPG_PASSPHRASE=disposable-ci-test
+            gpg --batch --pinentry-mode loopback --passphrase-fd 3 \
+              --quick-generate-key 'GitFS CI <ci@example.invalid>' ed25519 sign 1d 3<<<"$GPG_PASSPHRASE"
+            gpgconf --kill gpg-agent
+          fi
+          unset PGP_KEY
+          key=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr" && !key {key=$10} END {print key}')
+          test -n "$key"
+          (cd build && sha256sum -c ./*.orig.tar.xz.sha256)
+          for series in jammy noble resolute; do
+            dir="build/source-$series"
+            cp build/*.orig.tar.xz "$dir/"
+            grep -Fx "Distribution: $series" "$dir"/*_source.changes
+            debsign -p"$PWD/gpg-batch-wrapper.sh" -k"$key" "$dir"/*_source.changes
+            for file in "$dir"/*.dsc "$dir"/*_source.buildinfo "$dir"/*_source.changes; do
+              gpg --batch --verify "$file"
+            done
+          done
+          unset GPG_PASSPHRASE
+          for series in jammy noble resolute; do
+            (cd "build/source-$series" && dput --simulate ppa:vladtemian/gitfs ./*_source.changes)
+          done
+          if [[ "$PUBLISH" == true ]]; then
+            for series in jammy noble resolute; do
+              (cd "build/source-$series" && dput ppa:vladtemian/gitfs ./*_source.changes)
+            done
+          fi

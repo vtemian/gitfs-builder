@@ -1,2 +1,0 @@
-Test-Command: cmake debian/tests;make;./libgit2_test
-Depends: @, cmake, gcc, g++
