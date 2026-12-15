@@ -52,7 +52,7 @@ jobs:
           printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "30";' > /etc/apt/apt.conf.d/80gitfs
           apt-get update
           apt-get install -y --no-install-recommends build-essential debhelper devscripts \
-            fakeroot git ca-certificates pkg-config libssl-dev zlib1g-dev xz-utils
+            fakeroot git ca-certificates pkg-config libssl-dev zlib1g-dev xz-utils jq
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false

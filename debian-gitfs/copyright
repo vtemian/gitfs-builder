@@ -7,9 +7,3 @@ Copyright: 2014 PressLabs SRL
            2026 GitFS contributors
 License: Apache-2.0
  See /usr/share/common-licenses/Apache-2.0
-
-Files: vendor/*
-Copyright: The respective crate authors
-License: individual
- The upstream source archive includes the licenses and manifests for
- each vendored crate in its corresponding vendor directory.

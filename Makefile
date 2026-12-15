@@ -16,6 +16,8 @@ SOURCE := $(TARGET)/upstream/$(NAME)
 OUTPUT := $(TARGET)/$(SERIES)
 PACKAGE := $(OUTPUT)/$(NAME)
 CARGO ?= cargo-$(RUST_VERSION)
+RUSTC ?= rustc-$(RUST_VERSION)
+CRATE_INFO := .packages[] | select(.source != null) | [(.name + "-" + .version), (.authors | join(", ")), (.license // .license_file // "See accompanying notices")] | @tsv
 
 .PHONY: build orig source binary verify check clean
 build: verify
@@ -50,6 +52,9 @@ source: check $(TARGET)/$(ORIG)
 	cp "$(TARGET)/$(ORIG)" "$(OUTPUT)/"
 	tar -xJf "$(OUTPUT)/$(ORIG)" -C "$(OUTPUT)"
 	cp -R debian-gitfs "$(PACKAGE)/debian"
+	$(RUSTC) --edition 2024 vendor-notices.rs -o "$(OUTPUT)/vendor-notices"
+	cd "$(PACKAGE)" && RUSTC=$(RUSTC) $(CARGO) metadata --frozen --format-version 1 | \
+	  jq -r '$(CRATE_INFO)' | ../vendor-notices >> debian/copyright
 	sed -i 's/@RUST_VERSION@/$(RUST_VERSION)/g' "$(PACKAGE)"/debian/{control,rules}
 	cd "$(PACKAGE)" && DEBFULLNAME="Vlad Temian" DEBEMAIL="vladtemian@gmail.com" \
 	  dch --newversion "$(VERSION)" --distribution "$(SERIES)" --force-distribution \
@@ -68,6 +73,8 @@ verify: binary
 	test "$$(dpkg-deb -f "$$deb" Version)" = "$(VERSION)"; \
 	dpkg-deb -f "$$deb" Depends | grep -w fuse3; \
 	dpkg-deb -x "$$deb" smoke; \
+	grep -q '^Files: vendor/libgit2-sys-' smoke/usr/share/doc/gitfs/copyright; \
+	grep -q '^Files: vendor/anyhow-' smoke/usr/share/doc/gitfs/copyright; \
 	test "$$(smoke/usr/bin/gitfs --version)" = "gitfs $(GITFS_VERSION)"; \
 	smoke/usr/bin/gitfs --help >/dev/null
 
