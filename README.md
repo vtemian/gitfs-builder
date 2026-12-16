@@ -1,6 +1,6 @@
 # GitFS Ubuntu packages
 
-This repository publishes [GitFS](https://github.com/vtemian/gitfs) for Ubuntu 22.04 (Jammy), 24.04 (Noble) and 26.04 (Resolute). The package installs the Rust executable in `/usr/bin/gitfs`. FUSE 3 is required to mount a repository.
+This repository publishes [GitFS](https://github.com/vtemian/gitfs) for Ubuntu 22.04 (Jammy), 24.04 (Noble) and 26.04 (Resolute). The package installs the Rust executable in `/usr/bin/gitfs`. The package installs FUSE 3, Git and Git LFS. See [Git LFS setup](https://github.com/vtemian/gitfs/blob/v2.1.0/docs/usage.md#git-lfs) for tracking rules and write limits.
 
 ## Install
 

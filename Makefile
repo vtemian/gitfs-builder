@@ -71,7 +71,9 @@ binary: source
 verify: binary
 	cd "$(OUTPUT)"; deb="gitfs_$(VERSION)_$$(dpkg --print-architecture).deb"; \
 	test "$$(dpkg-deb -f "$$deb" Version)" = "$(VERSION)"; \
-	dpkg-deb -f "$$deb" Depends | grep -w fuse3; \
+	for dep in fuse3 git git-lfs; do \
+	  dpkg-deb -f "$$deb" Depends | tr ',' '\n' | awk '{print $$1}' | grep -Fx "$$dep"; \
+	done; \
 	dpkg-deb -x "$$deb" smoke; \
 	grep -q '^Files: vendor/libgit2-sys-' smoke/usr/share/doc/gitfs/copyright; \
 	grep -q '^Files: vendor/anyhow-' smoke/usr/share/doc/gitfs/copyright; \

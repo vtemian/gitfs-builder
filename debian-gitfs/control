@@ -10,7 +10,7 @@ Homepage: https://github.com/vtemian/gitfs
 
 Package: gitfs
 Architecture: any
-Depends: ${misc:Depends}, ${shlibs:Depends}, fuse3, ca-certificates
+Depends: ${misc:Depends}, ${shlibs:Depends}, fuse3, ca-certificates, git, git-lfs
 Description: mount a writable Git branch and browse snapshots with FUSE
  GitFS commits local edits, synchronizes them with a remote Git repository
  and exposes read-only commit snapshots alongside the working tree.
