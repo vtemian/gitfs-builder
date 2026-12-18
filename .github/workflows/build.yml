@@ -223,7 +223,22 @@ jobs:
             (cd "build/source-$series" && dput --simulate ppa:vladtemian/gitfs ./*_source.changes)
           done
           if [[ "$PUBLISH" == true ]]; then
-            for series in jammy noble resolute; do
-              (cd "build/source-$series" && dput ppa:vladtemian/gitfs ./*_source.changes)
+            # A broken FTP connection for one series must not skip the
+            # others. Retry the same signed files without forcing overwrites.
+            failed=0
+            for series in noble jammy resolute; do
+              for attempt in 1 2 3; do
+                if (cd "build/source-$series" && dput ppa:vladtemian/gitfs ./*_source.changes); then
+                  break
+                fi
+                if (( attempt == 3 )); then
+                  echo "::error::Failed to upload GitFS for $series after $attempt attempts"
+                  failed=1
+                else
+                  echo "::warning::Upload failed for $series on attempt $attempt, retrying"
+                  sleep "$((attempt * 60))"
+                fi
+              done
             done
+            exit "$failed"
           fi
