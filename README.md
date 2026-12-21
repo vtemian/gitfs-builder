@@ -14,7 +14,7 @@ sudo apt install gitfs
 gitfs --version
 ```
 
-Check for a 2.x candidate to get the Rust implementation. Alternatively, download the matching .deb and SHA256SUMS from [Releases](https://github.com/vtemian/gitfs-builder/releases). Verify with `sha256sum --check --ignore-missing SHA256SUMS` in the download directory and install with `sudo apt install ./gitfs_*.deb` with only the matching package present.
+Check for a 3.0.0 or newer candidate to use indexed search on writable mounts. Alternatively, download the matching .deb and SHA256SUMS from [Releases](https://github.com/vtemian/gitfs-builder/releases). Verify with `sha256sum --check --ignore-missing SHA256SUMS` in the download directory and install with `sudo apt install ./gitfs_*.deb` with only the matching package present.
 
 ## Build and verify
 
