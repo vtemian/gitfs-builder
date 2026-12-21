@@ -1,4 +1,4 @@
-GITFS_VERSION := 2.5.0
-GITFS_COMMIT := fbe6f37442187a89e57555e5dac5cf64dfbb7dee
+GITFS_VERSION := 3.0.0
+GITFS_COMMIT := da9b9f0094b32a4c9b49da2425d97e1da76db7f8
 GITFS_REPO := https://github.com/vtemian/gitfs.git
 RUST_VERSION := 1.91
